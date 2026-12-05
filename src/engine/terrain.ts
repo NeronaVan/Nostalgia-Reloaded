@@ -2,18 +2,42 @@ import * as THREE from 'three';
 import { TILE_COLORS } from '../assets/manifest';
 import { createTreeMesh } from '../assets/proceduralModels';
 import type { NostalgiaMap } from '../w3x/types';
+import { getDetailNoiseTexture, paintTerrainCanvas } from './terrainPainter';
 
 export const WC3_TO_WORLD = 1 / 64; // 1 WC3 tile (128 units) = 2 Three.js units
+
+const HEIGHT_SCALE = 0.7;
+const IS_MOBILE_UA = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+const TERRAIN_TEX_SIZE = IS_MOBILE_UA ? 512 : 1024;
+/** World size of one grid cell in the reference preview (detail-noise scale is calibrated to it). */
+const PREVIEW_CELL_SIZE = 5;
+/** Keep the subdivided terrain mesh light enough for mobile browsers. */
+const MAX_TERRAIN_VERTS_PER_SIDE = 400;
+
+// Catmull-Rom interpolation (rounded hills instead of sharp facets)
+function crInterp(p0: number, p1: number, p2: number, p3: number, t: number): number {
+  return p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
+}
+
+const srgbToLinear = (c: number) => Math.pow(Math.max(0, c), 2.2);
 
 export class TerrainSystem {
   public group = new THREE.Group();
   public mesh!: THREE.Mesh;
   public doodadsGroup = new THREE.Group();
   public map: NostalgiaMap;
-  private geo!: THREE.PlaneGeometry;
+  private geo!: THREE.BufferGeometry;
   private width: number;
   private height: number;
   private tileWorldSize: number;
+  /** Mesh subdivisions per map cell */
+  private sub = 4;
+  private vw = 0;
+  private vh = 0;
+  private terrainCanvas: HTMLCanvasElement | null = null;
+  private terrainTex: THREE.CanvasTexture | null = null;
+  private lastPaint = -1e9;
+  private paintTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(map: NostalgiaMap) {
     this.map = map;
@@ -41,25 +65,30 @@ export class TerrainSystem {
     };
   }
 
+  /** Raw grid height (world units) with edge clamping. */
+  private gH(x: number, y: number): number {
+    x = x < 0 ? 0 : x > this.width - 1 ? this.width - 1 : x;
+    y = y < 0 ? 0 : y > this.height - 1 ? this.height - 1 : y;
+    return (this.map.terrain.heights[y * this.width + x] ?? 0) * HEIGHT_SCALE;
+  }
+
+  /** Smooth bicubic (Catmull-Rom) height in grid coordinates — identical to the rendered surface. */
+  public sampleHeightGrid(fx: number, fy: number): number {
+    const W = this.width;
+    const H = this.height;
+    if (W < 2 || H < 2) return this.gH(0, 0);
+    fx = Math.max(0, Math.min(W - 1, fx));
+    fy = Math.max(0, Math.min(H - 1, fy));
+    const x1 = Math.min(W - 2, Math.floor(fx));
+    const y1 = Math.min(H - 2, Math.floor(fy));
+    const tx = fx - x1;
+    const ty = fy - y1;
+    const row = (y: number) => crInterp(this.gH(x1 - 1, y), this.gH(x1, y), this.gH(x1 + 1, y), this.gH(x1 + 2, y), tx);
+    return crInterp(row(y1 - 1), row(y1), row(y1 + 1), row(y1 + 2), ty);
+  }
+
   public getHeightAtWorld(x: number, z: number): number {
-    const fx = x / this.tileWorldSize;
-    const fy = -z / this.tileWorldSize;
-    const x0 = Math.max(0, Math.min(this.width - 1, Math.floor(fx)));
-    const y0 = Math.max(0, Math.min(this.height - 1, Math.floor(fy)));
-    const x1 = Math.min(this.width - 1, x0 + 1);
-    const y1 = Math.min(this.height - 1, y0 + 1);
-    const tx = Math.max(0, Math.min(1, fx - x0));
-    const ty = Math.max(0, Math.min(1, fy - y0));
-
-    const h = this.map.terrain.heights;
-    const h00 = h[y0 * this.width + x0] ?? 0;
-    const h10 = h[y0 * this.width + x1] ?? 0;
-    const h01 = h[y1 * this.width + x0] ?? 0;
-    const h11 = h[y1 * this.width + x1] ?? 0;
-
-    const hx0 = h00 + (h10 - h00) * tx;
-    const hx1 = h01 + (h11 - h01) * tx;
-    return (hx0 + (hx1 - hx0) * ty) * 0.7;
+    return this.sampleHeightGrid(x / this.tileWorldSize, -z / this.tileWorldSize);
   }
 
   public getWorldBounds() {
@@ -72,24 +101,91 @@ export class TerrainSystem {
     const w = (this.width - 1) * this.tileWorldSize;
     const h = (this.height - 1) * this.tileWorldSize;
 
-    // PlaneGeometry starts on XY; rotateX(-PI/2) maps +X -> +X, +Y -> -Z
-    this.geo = new THREE.PlaneGeometry(w, h, this.width - 1, this.height - 1);
-    this.geo.rotateX(-Math.PI / 2);
-    // Shift so grid (0,0) is at (0,0) and (width-1, height-1) is at (w, -h)
-    this.geo.translate(w / 2, 0, -h / 2);
+    // Subdivided grid (up to 4x per cell) sampled from the smooth height field
+    const maxCells = Math.max(1, Math.max(this.width, this.height) - 1);
+    this.sub = Math.max(1, Math.min(4, Math.floor((MAX_TERRAIN_VERTS_PER_SIDE - 1) / maxCells)));
+    this.vw = (this.width - 1) * this.sub + 1;
+    this.vh = (this.height - 1) * this.sub + 1;
+    const count = this.vw * this.vh;
 
-    const pos = this.geo.attributes.position as THREE.BufferAttribute;
-    const colors = new Float32Array(pos.count * 3);
-    this.geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    this.geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(count * 3);
+    const uv = new Float32Array(count * 2);
+    for (let gy = 0; gy < this.vh; gy++) {
+      for (let gx = 0; gx < this.vw; gx++) {
+        const i = gy * this.vw + gx;
+        pos[i * 3] = (gx / this.sub) * this.tileWorldSize;
+        pos[i * 3 + 2] = -(gy / this.sub) * this.tileWorldSize;
+        uv[i * 2] = gx / (this.vw - 1);
+        uv[i * 2 + 1] = gy / (this.vh - 1);
+      }
+    }
+    const quads = (this.vw - 1) * (this.vh - 1);
+    const index = count > 65535 ? new Uint32Array(quads * 6) : new Uint16Array(quads * 6);
+    let o = 0;
+    for (let gy = 0; gy < this.vh - 1; gy++) {
+      for (let gx = 0; gx < this.vw - 1; gx++) {
+        const a = gy * this.vw + gx;
+        const b = a + 1;
+        const c = a + this.vw + 1;
+        const d = a + this.vw;
+        index[o++] = a; index[o++] = b; index[o++] = c;
+        index[o++] = a; index[o++] = c; index[o++] = d;
+      }
+    }
+    this.geo.setIndex(new THREE.BufferAttribute(index, 1));
+    this.geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+    this.geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+    this.geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+
+    // One full-map hand-painted ground texture (no repeating tiles)
+    this.terrainCanvas = document.createElement('canvas');
+    this.terrainCanvas.width = TERRAIN_TEX_SIZE;
+    this.terrainCanvas.height = TERRAIN_TEX_SIZE;
+    const tex = new THREE.CanvasTexture(this.terrainCanvas);
+    tex.flipY = false; // canvas row 0 == grid row 0 == uv.v 0
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = 8; // clamped by three.js to the GPU maximum
+    this.terrainTex = tex;
 
     this.syncGeometryFromData();
 
     const mat = new THREE.MeshStandardMaterial({
+      map: tex,
       vertexColors: true,
-      roughness: 0.92,
-      metalness: 0.04,
-      flatShading: false,
+      roughness: 0.95,
+      metalness: 0.0,
     });
+    // Fine non-repeating world-space detail layer (detail noise sampled at 2 scales / rotations)
+    const detailTex = getDetailNoiseTexture();
+    const detailScale = PREVIEW_CELL_SIZE / this.tileWorldSize;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uDetailTex = { value: detailTex };
+      shader.uniforms.uDetailScale = { value: detailScale };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vDetailWP;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDetailWP = (modelMatrix * vec4(transformed, 1.0)).xz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform sampler2D uDetailTex;\nuniform float uDetailScale;\nvarying vec2 vDetailWP;')
+        .replace(
+          '#include <map_fragment>',
+          [
+            '#include <map_fragment>',
+            'vec2 dwp = vDetailWP * uDetailScale;',
+            'float dn1 = texture2D(uDetailTex, dwp * 0.23).r;',
+            'float dn2 = texture2D(uDetailTex, mat2(0.8, -0.6, 0.6, 0.8) * dwp * 0.71 + 0.37).r;',
+            'diffuseColor.rgb *= pow(0.80 + 0.40 * (dn1 * 0.55 + dn2 * 0.45), 2.2);',
+          ].join('\n')
+        );
+    };
+    mat.customProgramCacheKey = () => 'nostalgia-terrain-detail-v1';
+
     this.mesh = new THREE.Mesh(this.geo, mat);
     this.mesh.receiveShadow = true;
     this.mesh.name = 'terrainMesh';
@@ -113,66 +209,90 @@ export class TerrainSystem {
     }
   }
 
+  /** Rebuilds the smooth surface (heights, normals, cavity shading) and repaints the ground texture. */
   public syncGeometryFromData() {
+    const VW = this.vw;
+    const VH = this.vh;
+    const sub = this.sub;
     const pos = this.geo.attributes.position as THREE.BufferAttribute;
-    const col = this.geo.attributes.color as THREE.BufferAttribute;
-    const { heights, tiles, water } = this.map.terrain;
-    const tileNames = this.map.meta.groundTiles;
+    const nrmAttr = this.geo.attributes.normal as THREE.BufferAttribute;
+    const colAttr = this.geo.attributes.color as THREE.BufferAttribute;
+    const p = pos.array as Float32Array;
+    const nrm = nrmAttr.array as Float32Array;
+    const col = colAttr.array as Float32Array;
+    const stepX = this.tileWorldSize / sub;
+    const stepZ = this.tileWorldSize / sub;
 
-    for (let gy = 0; gy < this.height; gy++) {
-      const planeRow = this.height - 1 - gy;
-      for (let gx = 0; gx < this.width; gx++) {
-        const vIdx = planeRow * this.width + gx;
-        const mIdx = gy * this.width + gx;
-        const elev = (heights[mIdx] ?? 0) * 0.7;
-        pos.setY(vIdx, elev);
-
-        // Smooth 3x3 weighted ground tile blending (removes hard checkerboard edges)
-        let cr = 0;
-        let cg = 0;
-        let cb = 0;
-        let wSum = 0;
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            const nx = Math.max(0, Math.min(this.width - 1, gx + dx));
-            const ny = Math.max(0, Math.min(this.height - 1, gy + dy));
-            const nIdx = ny * this.width + nx;
-            const w = dx === 0 && dy === 0 ? 2.5 : dx === 0 || dy === 0 ? 1.0 : 0.45;
-            const tileCode = tileNames[tiles[nIdx] ?? 0] ?? 'Lgrs';
-            const rgb = TILE_COLORS[tileCode] ?? [86, 128, 66];
-            cr += rgb[0] * w;
-            cg += rgb[1] * w;
-            cb += rgb[2] * w;
-            wSum += w;
-          }
-        }
-
-        let r = cr / wSum / 255;
-        let g = cg / wSum / 255;
-        let b = cb / wSum / 255;
-
-        // Warm sandy shoreline transition
-        if (elev > -0.55 && elev < 0.4) {
-          r = r * 0.55 + 0.78 * 0.45;
-          g = g * 0.55 + 0.68 * 0.45;
-          b = b * 0.55 + 0.44 * 0.45;
-        }
-
-        const jitter = (((Math.sin(gx * 12.9898 + gy * 78.233) * 43758.5453) % 1) * 0.03) - 0.015;
-        const shade = water[mIdx] ? 0.72 : 0.96 + Math.max(-0.14, Math.min(0.18, elev * 0.035));
-
-        col.setXYZ(
-          vIdx,
-          Math.max(0, Math.min(1, r * shade + jitter)),
-          Math.max(0, Math.min(1, g * shade + jitter)),
-          Math.max(0, Math.min(1, b * shade + jitter))
-        );
+    const hs = new Float32Array(VW * VH);
+    for (let gy = 0; gy < VH; gy++) {
+      for (let gx = 0; gx < VW; gx++) hs[gy * VW + gx] = this.sampleHeightGrid(gx / sub, gy / sub);
+    }
+    const Hs = (x: number, y: number) => hs[Math.max(0, Math.min(VH - 1, y)) * VW + Math.max(0, Math.min(VW - 1, x))];
+    const cav = Math.max(1, Math.round((3 * sub) / 4));
+    for (let gy = 0; gy < VH; gy++) {
+      for (let gx = 0; gx < VW; gx++) {
+        const i = gy * VW + gx;
+        p[i * 3 + 1] = hs[i];
+        const dhdx = (Hs(gx + 1, gy) - Hs(gx - 1, gy)) / (2 * stepX);
+        // grid +y runs toward world -z
+        const dhdz = (Hs(gx, gy - 1) - Hs(gx, gy + 1)) / (2 * stepZ);
+        let nx = -dhdx;
+        let ny = 1;
+        let nz = -dhdz;
+        const l = Math.hypot(nx, ny, nz);
+        nx /= l; ny /= l; nz /= l;
+        nrm[i * 3] = nx; nrm[i * 3 + 1] = ny; nrm[i * 3 + 2] = nz;
+        // Soft cavity darkening in hollows / under cliffs
+        const avg = (Hs(gx - cav, gy) + Hs(gx + cav, gy) + Hs(gx, gy - cav) + Hs(gx, gy + cav)) * 0.25;
+        const s = srgbToLinear(Math.max(0.8, Math.min(1.06, 1 + (hs[i] - avg) * 0.18)));
+        col[i * 3] = s; col[i * 3 + 1] = s; col[i * 3 + 2] = s;
       }
     }
-
     pos.needsUpdate = true;
-    col.needsUpdate = true;
-    this.geo.computeVertexNormals();
+    nrmAttr.needsUpdate = true;
+    colAttr.needsUpdate = true;
+    this.geo.computeBoundingBox();
+    this.geo.computeBoundingSphere();
+    this.requestTexturePaint();
+  }
+
+  /** Repaints the full-map ground texture (throttled while sculpting / painting with the brush). */
+  private requestTexturePaint() {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - this.lastPaint > 350) {
+      this.paintTerrainTexture();
+      return;
+    }
+    if (this.paintTimer) return;
+    this.paintTimer = setTimeout(() => {
+      this.paintTimer = null;
+      this.paintTerrainTexture();
+    }, 350);
+  }
+
+  private paintTerrainTexture() {
+    if (!this.terrainCanvas || !this.terrainTex) return;
+    const W = this.width;
+    const H = this.height;
+    const { tiles } = this.map.terrain;
+    const tileNames = this.map.meta.groundTiles;
+    const tileRgb = new Float32Array(W * H * 3);
+    for (let i = 0; i < W * H; i++) {
+      const code = tileNames[tiles[i] ?? 0] ?? 'Lgrs';
+      const rgb = TILE_COLORS[code] ?? [86, 128, 66];
+      tileRgb[i * 3] = rgb[0] / 255;
+      tileRgb[i * 3 + 1] = rgb[1] / 255;
+      tileRgb[i * 3 + 2] = rgb[2] / 255;
+    }
+    paintTerrainCanvas(this.terrainCanvas, TERRAIN_TEX_SIZE, {
+      W,
+      H,
+      cellW: this.tileWorldSize,
+      sampleHeight: (fx, fy) => this.sampleHeightGrid(fx, fy),
+      tileRgb,
+    });
+    this.terrainTex.needsUpdate = true;
+    this.lastPaint = typeof performance !== 'undefined' ? performance.now() : Date.now();
   }
 
   /**
