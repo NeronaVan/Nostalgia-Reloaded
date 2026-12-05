@@ -88,7 +88,7 @@ export class TerrainSystem {
       vertexColors: true,
       roughness: 0.92,
       metalness: 0.04,
-      flatShading: true,
+      flatShading: false,
     });
     this.mesh = new THREE.Mesh(this.geo, mat);
     this.mesh.receiveShadow = true;
@@ -120,7 +120,6 @@ export class TerrainSystem {
     const tileNames = this.map.meta.groundTiles;
 
     for (let gy = 0; gy < this.height; gy++) {
-      // PlaneGeometry row 0 is +Y (which after rotateX(-PI/2) is -Z, i.e., gy = height - 1)
       const planeRow = this.height - 1 - gy;
       for (let gx = 0; gx < this.width; gx++) {
         const vIdx = planeRow * this.width + gx;
@@ -128,17 +127,45 @@ export class TerrainSystem {
         const elev = (heights[mIdx] ?? 0) * 0.7;
         pos.setY(vIdx, elev);
 
-        const tileCode = tileNames[tiles[mIdx] ?? 0] ?? 'Lgrs';
-        const rgb = TILE_COLORS[tileCode] ?? [86, 128, 66];
-        // Subtle procedural variation so flat areas look hand-painted, not sterile
-        const jitter = ((Math.sin(gx * 12.9898 + gy * 78.233) * 43758.5453) % 1) * 10 - 5;
-        const shade = water[mIdx] ? 0.72 : 1.0 + Math.max(-0.18, Math.min(0.22, elev * 0.04));
+        // Smooth 3x3 weighted ground tile blending (removes hard checkerboard edges)
+        let cr = 0;
+        let cg = 0;
+        let cb = 0;
+        let wSum = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = Math.max(0, Math.min(this.width - 1, gx + dx));
+            const ny = Math.max(0, Math.min(this.height - 1, gy + dy));
+            const nIdx = ny * this.width + nx;
+            const w = dx === 0 && dy === 0 ? 2.5 : dx === 0 || dy === 0 ? 1.0 : 0.45;
+            const tileCode = tileNames[tiles[nIdx] ?? 0] ?? 'Lgrs';
+            const rgb = TILE_COLORS[tileCode] ?? [86, 128, 66];
+            cr += rgb[0] * w;
+            cg += rgb[1] * w;
+            cb += rgb[2] * w;
+            wSum += w;
+          }
+        }
+
+        let r = cr / wSum / 255;
+        let g = cg / wSum / 255;
+        let b = cb / wSum / 255;
+
+        // Warm sandy shoreline transition
+        if (elev > -0.55 && elev < 0.4) {
+          r = r * 0.55 + 0.78 * 0.45;
+          g = g * 0.55 + 0.68 * 0.45;
+          b = b * 0.55 + 0.44 * 0.45;
+        }
+
+        const jitter = (((Math.sin(gx * 12.9898 + gy * 78.233) * 43758.5453) % 1) * 0.03) - 0.015;
+        const shade = water[mIdx] ? 0.72 : 0.96 + Math.max(-0.14, Math.min(0.18, elev * 0.035));
 
         col.setXYZ(
           vIdx,
-          Math.max(0, Math.min(1, ((rgb[0] + jitter) * shade) / 255)),
-          Math.max(0, Math.min(1, ((rgb[1] + jitter) * shade) / 255)),
-          Math.max(0, Math.min(1, ((rgb[2] + jitter) * shade) / 255))
+          Math.max(0, Math.min(1, r * shade + jitter)),
+          Math.max(0, Math.min(1, g * shade + jitter)),
+          Math.max(0, Math.min(1, b * shade + jitter))
         );
       }
     }
