@@ -445,6 +445,37 @@ function samplePoseTrack(track: PoseTrack, t: number): Pose {
   return track[track.length - 1][1];
 }
 
+/** Smooth spline through all keys (one continuous motion, no stop at each key). */
+function samplePoseSpline(track: PoseTrack, t: number): Pose {
+  const n = track.length;
+  t = clamp01(t);
+  let i = 0;
+  while (i < n - 2 && t > track[i + 1][0]) i++;
+  const t0 = track[i][0];
+  const t1 = track[i + 1][0];
+  const h = Math.max(1e-4, t1 - t0);
+  const k = clamp01((t - t0) / h);
+  const k2 = k * k;
+  const k3 = k2 * k;
+  const h00 = 2 * k3 - 3 * k2 + 1;
+  const h10 = k3 - 2 * k2 + k;
+  const h01 = -2 * k3 + 3 * k2;
+  const h11 = k3 - k2;
+  const tan = (j: number, key: PoseKey): number => {
+    if (j === 0 || j === n - 1) return 0;
+    const a = track[j - 1];
+    const b = track[j + 1];
+    return ((b[1][key] || 0) - (a[1][key] || 0)) / Math.max(1e-4, b[0] - a[0]);
+  };
+  const p = {} as Pose;
+  for (const key of POSE_KEYS) {
+    const pa = track[i][1][key] || 0;
+    const pb = track[i + 1][1][key] || 0;
+    p[key] = h00 * pa + h10 * h * tan(i, key) + h01 * pb + h11 * h * tan(i + 1, key);
+  }
+  return p;
+}
+
 function poseIdle(t: number, H: number): Pose {
   const b = Math.sin(t * 1.9);
   const sway = Math.sin(t * 0.62);
@@ -507,14 +538,14 @@ function getTrack(kind: 'attack' | 'death', H: number): PoseTrack {
   } else {
     const d0 = poseIdle(0, H);
     // Hit: stagger backwards, arms only recoil slightly
-    const d1 = basePose({ spP: H - 0.40, hdP: 0.30, lSP: -0.30, lSR: -0.30, lE: -0.55, rSP: -0.40, rSR: 0.30, rE: -0.9, rW: -0.9, lHP: -0.3, lK: 0.4, rHP: -0.15, rK: 0.35, fall: 0.15, cloth: -0.15 });
+    const d1 = basePose({ spP: H - 0.22, hdP: 0.25, lSP: -0.30, lSR: -0.30, lE: -0.55, rSP: -0.40, rSR: 0.30, rE: -0.9, rW: -0.9, lHP: -0.3, lK: 0.4, rHP: -0.15, rK: 0.35, fall: 0.15, cloth: -0.15 });
     // Knees buckle, arms start to rise forward
-    const d2 = basePose({ spP: H - 0.15, hdP: 0.50, hdY: 0.15, lSP: -1.05, lSR: -0.55, lE: -0.6, rSP: -1.15, rSR: 0.6, rE: -0.65, rW: -0.7, lHP: -1.05, lK: 1.25, rHP: -0.75, rK: 1.05, fall: 0.55, lift: 0.04, cloth: -0.2 });
+    const d2 = basePose({ spP: H - 0.26, hdP: 0.42, hdY: 0.15, lSP: -1.05, lSR: -0.55, lE: -0.6, rSP: -1.15, rSR: 0.6, rE: -0.65, rW: -0.7, lHP: -1.05, lK: 1.25, rHP: -0.75, rK: 1.05, fall: 0.55, lift: 0.04, cloth: -0.2 });
     // Tipping over backwards, arms swing up high
-    const d2b = basePose({ spP: H - 0.30, hdP: 0.45, hdY: 0.30, lSP: -1.9, lSR: -0.7, lE: -0.45, rSP: -1.8, rSR: 0.85, rE: -0.45, rW: -0.5, lHP: -0.8, lK: 0.9, rHP: -0.85, rK: 1.0, fall: 1.05, lift: 0.08, cloth: -0.28 });
+    const d2b = basePose({ spP: H - 0.30, hdP: 0.40, hdY: 0.30, lSP: -1.9, lSR: -0.7, lE: -0.45, rSP: -1.8, rSR: 0.85, rE: -0.45, rW: -0.5, lHP: -0.8, lK: 0.9, rHP: -0.85, rK: 1.0, fall: 1.05, lift: 0.08, cloth: -0.28 });
     // Lying on the back, arms flopped above the head
     const d3 = basePose({ spP: -0.20, hdP: 0.30, hdY: 0.45, lSP: -2.5, lSR: -0.8, lE: -0.3, rSP: -2.2, rSR: 1.0, rE: -0.25, rW: -0.4, lHP: -0.45, lK: 0.55, rHP: -0.85, rK: 0.95, fall: 1.42, lift: 0.10, cloth: -0.3 });
-    tr = [[0, d0], [0.28, d1, easeOut], [0.58, d2, easeInOut], [0.80, d2b, easeIn], [1.0, d3, easeOut]];
+    tr = [[0, d0], [0.22, d1], [0.50, d2], [0.76, d2b], [1.0, d3]];
   }
   POSE_TRACKS.set(key, tr);
   return tr;
@@ -540,7 +571,7 @@ export function updateRigAnimation(
   let target: Pose;
   if (state === 'dead') {
     if (rig.deathStart === undefined) rig.deathStart = time;
-    target = samplePoseTrack(getTrack('death', H), clamp01((time - rig.deathStart) / DEATH_DURATION));
+    target = samplePoseSpline(getTrack('death', H), clamp01((time - rig.deathStart) / DEATH_DURATION));
   } else {
     rig.deathStart = undefined;
     if (state === 'walk') {
