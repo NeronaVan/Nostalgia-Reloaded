@@ -406,7 +406,7 @@ export function applyPimpGearToRig(rig: AnimatedRig, upgrades: UpgradeState): vo
 // ---------------------------------------------------------------------------
 const POSE_KEYS = [
   'bob', 'px', 'lift', 'fall', 'pelP', 'pelY', 'pelR', 'spP', 'spY', 'spR', 'hdP', 'hdY',
-  'lSP', 'lSR', 'lE', 'lW', 'rSP', 'rSR', 'rE', 'rW', 'lHP', 'lHR', 'lK', 'lF', 'rHP', 'rHR', 'rK', 'rF', 'cloth',
+  'lSP', 'lSR', 'lE', 'lW', 'rSP', 'rSY', 'rSR', 'rE', 'rW', 'lHP', 'lHR', 'lK', 'lF', 'rHP', 'rHR', 'rK', 'rF', 'cloth',
 ] as const;
 type PoseKey = (typeof POSE_KEYS)[number];
 export type Pose = Record<PoseKey, number>;
@@ -494,21 +494,27 @@ function getTrack(kind: 'attack' | 'death', H: number): PoseTrack {
   if (cached) return cached;
   let tr: PoseTrack;
   if (kind === 'attack') {
-    const ready = basePose({ spP: H + 0.1, hdP: -(H + 0.1) * 0.8, lSP: -0.3, lSR: -0.25, lE: -0.85, rSP: -0.75, rSR: 0.25, rE: -1.0, rW: -1.25, lHP: -0.22, lHR: -0.08, lK: 0.32, rHP: 0.1, rHR: 0.08, rK: 0.3 });
-    // Anticipation: crouch, coil the torso, weapon raised high behind the head
-    const wind = basePose({ pelY: 0.22, pelP: -0.04, spP: H - 0.22, spY: 0.45, spR: 0.07, hdP: -(H - 0.22) * 0.5 + 0.05, hdY: -0.25, lSP: -0.95, lSR: -0.35, lE: -0.65, rSP: -3.0, rSR: 0.4, rE: -1.45, rW: 1.1, lHP: -0.38, lHR: -0.08, lK: 0.38, rHP: 0.18, rHR: 0.1, rK: 0.42, cloth: -0.1 });
-    // Fast overhead cleave: torso whips forward, elbow snaps straight
-    const strike = basePose({ pelY: -0.22, pelP: 0.12, spP: H + 0.62, spY: -0.35, spR: -0.05, hdP: -(H + 0.62) * 0.72, hdY: 0.1, lSP: 0.45, lSR: -0.4, lE: -0.55, rSP: -1.05, rSR: 0.12, rE: -0.12, rW: -0.3, lHP: -0.62, lHR: -0.1, lK: 0.72, rHP: 0.28, rHR: 0.1, rK: 0.62, cloth: 0.12, bob: -0.02 });
+    const ready = basePose({ spP: H + 0.10, hdP: -(H + 0.10) * 0.8, lSP: -0.30, lSR: -0.25, lE: -0.85, rSP: -0.75, rSR: 0.25, rE: -1.0, rW: -1.25, lHP: -0.22, lHR: -0.08, lK: 0.32, rHP: 0.10, rHR: 0.08, rK: 0.30 });
+    // Anticipation: crouch, coil the torso, pickaxe raised up and out over the right shoulder
+    const wind = basePose({ pelY: 0.30, pelP: -0.04, spP: H - 0.18, spY: 0.65, spR: 0.10, hdP: -(H - 0.18) * 0.5 + 0.05, hdY: -0.35, lSP: -0.85, lSR: -0.45, lE: -0.70, rSP: -2.7, rSY: -0.45, rSR: 0.75, rE: -1.5, rW: 1.0, lHP: -0.38, lHR: -0.10, lK: 0.38, rHP: 0.20, rHR: 0.12, rK: 0.45, cloth: -0.10 });
+    // Mid-swing: torso unwinds, pickaxe travels out to the side (curved arc instead of a straight chop)
+    const side = basePose({ pelY: 0.05, pelP: 0.03, spP: H + 0.20, spY: 0.15, spR: 0.02, hdP: -(H + 0.20) * 0.7, hdY: -0.05, lSP: -0.20, lSR: -0.50, lE: -0.60, rSP: -1.9, rSY: 0.0, rSR: 0.95, rE: -0.55, rW: -0.10, lHP: -0.50, lHR: -0.10, lK: 0.55, rHP: 0.24, rHR: 0.10, rK: 0.52, cloth: 0.05 });
+    // Impact: pickaxe comes across the front of the body, torso twisted to the left
+    const strike = basePose({ pelY: -0.30, pelP: 0.12, spP: H + 0.62, spY: -0.50, spR: -0.08, hdP: -(H + 0.62) * 0.72, hdY: 0.15, lSP: 0.45, lSR: -0.45, lE: -0.55, rSP: -1.0, rSY: 0.45, rSR: -0.05, rE: -0.12, rW: -0.30, lHP: -0.62, lHR: -0.10, lK: 0.72, rHP: 0.28, rHR: 0.10, rK: 0.62, cloth: 0.12, bob: -0.02 });
     // Follow-through overshoot, then settle back
-    const over = mixPose(strike, strike, 0);
-    Object.assign(over, { spP: H + 0.7, rSP: -0.88, rE: -0.05, rW: -0.42, lK: 0.8, rK: 0.7, cloth: 0.06, bob: -0.035 });
-    tr = [[0, ready], [0.38, wind, easeInOut], [0.52, strike, easeIn], [0.6, over, easeOut], [1.0, ready, easeInOut]];
+    const over = mixPose(strike, strike, 0); Object.assign(over, { spP: H + 0.70, spY: -0.58, rSP: -0.88, rSY: 0.55, rE: -0.05, rW: -0.42, lK: 0.80, rK: 0.70, cloth: 0.06, bob: -0.035 });
+    tr = [[0, ready], [0.36, wind, easeInOut], [0.46, side, easeIn], [0.53, strike, ((k: number) => k)], [0.61, over, easeOut], [1.0, ready, easeInOut]];
   } else {
     const d0 = poseIdle(0, H);
-    const d1 = basePose({ spP: H - 0.45, hdP: 0.35, lSP: -0.6, lSR: -0.9, lE: -0.6, rSP: -0.9, rSR: 0.9, rE: -0.7, rW: -0.6, lHP: -0.3, lK: 0.4, rHP: -0.15, rK: 0.35, fall: 0.15, cloth: -0.15 });
-    const d2 = basePose({ spP: H - 0.15, hdP: 0.55, hdY: 0.2, lSP: -1.2, lSR: -1.0, lE: -0.4, rSP: -1.4, rSR: 1.0, rE: -0.5, rW: -0.8, lHP: -1.05, lK: 1.25, rHP: -0.75, rK: 1.05, fall: 0.55, lift: 0.04, cloth: -0.2 });
-    const d3 = basePose({ spP: -0.2, hdP: 0.3, hdY: 0.45, lSP: -2.2, lSR: -0.9, lE: -0.35, rSP: -1.7, rSR: 1.2, rE: -0.25, rW: -0.4, lHP: -0.45, lK: 0.55, rHP: -0.85, rK: 0.95, fall: 1.42, lift: 0.1, cloth: -0.3 });
-    tr = [[0, d0], [0.3, d1, easeOut], [0.62, d2, easeInOut], [1.0, d3, easeIn]];
+    // Hit: stagger backwards, arms only recoil slightly
+    const d1 = basePose({ spP: H - 0.40, hdP: 0.30, lSP: -0.30, lSR: -0.30, lE: -0.55, rSP: -0.40, rSR: 0.30, rE: -0.9, rW: -0.9, lHP: -0.3, lK: 0.4, rHP: -0.15, rK: 0.35, fall: 0.15, cloth: -0.15 });
+    // Knees buckle, arms start to rise forward
+    const d2 = basePose({ spP: H - 0.15, hdP: 0.50, hdY: 0.15, lSP: -1.05, lSR: -0.55, lE: -0.6, rSP: -1.15, rSR: 0.6, rE: -0.65, rW: -0.7, lHP: -1.05, lK: 1.25, rHP: -0.75, rK: 1.05, fall: 0.55, lift: 0.04, cloth: -0.2 });
+    // Tipping over backwards, arms swing up high
+    const d2b = basePose({ spP: H - 0.30, hdP: 0.45, hdY: 0.30, lSP: -1.9, lSR: -0.7, lE: -0.45, rSP: -1.8, rSR: 0.85, rE: -0.45, rW: -0.5, lHP: -0.8, lK: 0.9, rHP: -0.85, rK: 1.0, fall: 1.05, lift: 0.08, cloth: -0.28 });
+    // Lying on the back, arms flopped above the head
+    const d3 = basePose({ spP: -0.20, hdP: 0.30, hdY: 0.45, lSP: -2.5, lSR: -0.8, lE: -0.3, rSP: -2.2, rSR: 1.0, rE: -0.25, rW: -0.4, lHP: -0.45, lK: 0.55, rHP: -0.85, rK: 0.95, fall: 1.42, lift: 0.10, cloth: -0.3 });
+    tr = [[0, d0], [0.28, d1, easeOut], [0.58, d2, easeInOut], [0.80, d2b, easeIn], [1.0, d3, easeOut]];
   }
   POSE_TRACKS.set(key, tr);
   return tr;
@@ -569,7 +575,7 @@ export function updateRigAnimation(
   j.lShoulder.rotation.set(P.lSP, 0, P.lSR);
   j.lElbow.rotation.set(P.lE, 0, 0);
   j.lWrist.rotation.set(P.lW, 0, 0);
-  j.rShoulder.rotation.set(P.rSP, 0, P.rSR);
+  j.rShoulder.rotation.set(P.rSP, P.rSY, P.rSR);
   j.rElbow.rotation.set(P.rE, 0, 0);
   j.rWrist.rotation.set(P.rW, 0, 0);
   j.lHip.rotation.set(P.lHP, 0, P.lHR);
