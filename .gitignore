@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.DS_Store
+*.rar
+*.w3x
+*.w3m
+*.mpq
+*.exe
+*.dll

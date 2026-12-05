@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Nostalgia Reloaded — Pimp My Peon Web Engine &amp; Map Builder</title>
+    <meta
+      name="description"
+      content="Cross-device WebGL RTS engine, client-side .w3x map parser, Map Builder, and playable Pimp My Peon proof of concept."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <div id="viewport" aria-label="3D Arena Viewport"></div>
+
+      <!-- Top HUD Bar -->
+      <header class="top-bar">
+        <div class="brand">
+          <h1 class="brand-title">Nostalgia Reloaded</h1>
+          <span id="map-badge" class="map-badge">Loading map...</span>
+        </div>
+
+        <div class="stats-strip" id="play-stats">
+          <div class="stat-box gold">
+            <span class="stat-label">Gold</span>
+            <strong id="stat-gold">0</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Army</span>
+            <strong id="stat-army">0 / 10</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Kills</span>
+            <strong id="stat-kills">0</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Rivals</span>
+            <strong id="stat-rivals">3</strong>
+          </div>
+        </div>
+
+        <div class="top-controls">
+          <button id="btn-mode-play" class="ctrl-btn active" type="button">Play</button>
+          <button id="btn-mode-builder" class="ctrl-btn" type="button">Map Builder</button>
+          <button id="btn-home" class="ctrl-btn" type="button" title="Focus Base">Base</button>
+          <button id="btn-quality" class="ctrl-btn" type="button" title="Graphics Quality">Q: Med</button>
+        </div>
+      </header>
+
+      <!-- Live Event Ticker -->
+      <div id="event-toast" class="event-toast">Loading Pimp My Peon v10.1b...</div>
+
+      <!-- Bottom Play Dock (Orders + Peon Pimpery Upgrades) -->
+      <section id="play-dock" class="bottom-dock">
+        <div class="dock-header">
+          <div class="tabs">
+            <button class="tab-btn active" data-tab="gear" type="button">3D Gear</button>
+            <button class="tab-btn" data-tab="macro" type="button">Base &amp; Mine</button>
+            <button class="tab-btn" data-tab="passive" type="button">Passives</button>
+          </div>
+          <div class="quick-orders">
+            <button id="order-center" class="order-btn" type="button">Rally Center</button>
+            <button id="order-defend" class="order-btn" type="button">Defend</button>
+            <button id="order-attack" class="order-btn danger" type="button">All-In</button>
+            <button id="order-super" class="order-btn hero" type="button">Super (180g)</button>
+          </div>
+        </div>
+        <div id="upgrade-grid" class="upgrade-grid"></div>
+      </section>
+
+      <!-- Bottom Map Builder Dock -->
+      <section id="builder-dock" class="bottom-dock hidden">
+        <div class="dock-header">
+          <div class="tabs">
+            <button class="tool-btn active" data-tool="raise" type="button">Raise</button>
+            <button class="tool-btn" data-tool="lower" type="button">Lower</button>
+            <button class="tool-btn" data-tool="flatten" type="button">Smooth</button>
+            <button class="tool-btn" data-tool="paint" type="button">Paint Tile</button>
+            <button class="tool-btn" data-tool="tree" type="button">Place Tree</button>
+          </div>
+          <div class="quick-orders">
+            <label class="order-btn file-btn">
+              Import .w3x
+              <input id="input-w3x" type="file" accept=".w3x,.w3m" hidden />
+            </label>
+            <button id="btn-export-json" class="order-btn hero" type="button">Export JSON</button>
+          </div>
+        </div>
+        <div class="builder-meta">
+          <span id="builder-stats">W3E Terrain Ready</span>
+          <div id="tile-swatches" class="tile-swatches"></div>
+        </div>
+      </section>
+
+      <!-- Race Selection Modal -->
+      <div id="race-modal" class="modal-backdrop">
+        <div class="modal-card">
+          <h2 class="modal-title">Pimp My Peon — Web Edition</h2>
+          <p class="modal-subtitle">
+            Choose your faction. Tap/click terrain to rally troops, upgrade 3D gear live in the Pimpery, and destroy rival Garages.
+          </p>
+          <div id="race-grid" class="race-grid"></div>
+          <p class="modal-hint">Desktop: WASD / Arrows to pan, Scroll to zoom, Click to rally &bull; Mobile: 2-finger pan, Pinch zoom, Tap to rally</p>
+        </div>
+      </div>
+
+      <!-- Victory / Defeat Modal -->
+      <div id="end-modal" class="modal-backdrop hidden">
+        <div class="modal-card compact">
+          <h2 id="end-title" class="modal-title">Victory!</h2>
+          <p id="end-subtitle" class="modal-subtitle"></p>
+          <button id="btn-rematch" class="primary-cta" type="button">Play Again</button>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
